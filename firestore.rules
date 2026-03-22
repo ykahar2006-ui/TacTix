@@ -1,0 +1,62 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ── Helper functions ────────────────────────────────────────────────────
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function getUserRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && getUserRole() == 'admin';
+    }
+
+    function isCoach() {
+      return isSignedIn() && getUserRole() == 'coach';
+    }
+
+    function isAssistant() {
+      return isSignedIn() && getUserRole() == 'assistant';
+    }
+
+    // ── Users collection ────────────────────────────────────────────────────
+    match /users/{userId} {
+      // Users can read their own profile; admin can read all
+      allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      // Only admin can create/update user profiles
+      allow create, update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // ── Teams collection ────────────────────────────────────────────────────
+    match /teams/{teamId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ── Players collection ──────────────────────────────────────────────────
+    match /players/{playerId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ── Sessions collection ─────────────────────────────────────────────────
+    match /sessions/{sessionId} {
+      allow read: if isSignedIn();
+
+      // Admin: full access
+      allow create, delete: if isAdmin();
+
+      // Admin or assigned coach can update session
+      allow update: if isAdmin() ||
+        (isCoach() && resource.data.coachId == request.auth.uid) ||
+        // Assistant can only update positions field
+        (isAssistant() && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['positions', 'updatedAt']));
+    }
+  }
+}
